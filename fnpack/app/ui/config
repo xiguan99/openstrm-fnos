@@ -1,0 +1,13 @@
+{
+  ".url": {
+    "openstrm.Application": {
+      "title": "OpenStrm",
+      "icon": "images/{0}.png",
+      "type": "url",
+      "protocol": "http",
+      "port": "3000",
+      "url": "/",
+      "allUsers": true
+    }
+  }
+}

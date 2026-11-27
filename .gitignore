@@ -1,0 +1,13 @@
+# 构建产物与依赖：永不入库
+*.fpk
+src/
+node_modules/
+.corepack/
+logs/
+build/deploy-backend/
+build/fnpack_x86/
+build/fnpack-1.2.3-linux-amd64
+fnpack/app/bin/
+fnpack/app/openstrm/
+fnpack/cmd/*.bak-*
+.DS_Store

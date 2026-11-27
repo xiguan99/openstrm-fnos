@@ -1,0 +1,364 @@
+diff --git a/apps/backend/src/index.ts b/apps/backend/src/index.ts
+index afd45dc..0885889 100644
+--- a/apps/backend/src/index.ts
++++ b/apps/backend/src/index.ts
+@@ -114,6 +114,7 @@ import healthRoute from "./routes/system/health.js";
+ import embyDiagnoseRoute from "./routes/emby/diagnose.js";
+ import updateRoute from "./routes/update/index.js";
+ import backupRoute from "./routes/system/backup.js";
++import taskControlRoute from "./routes/system/task-control.js";
+ 
+ const app = Fastify({
+   loggerInstance: logger,
+@@ -212,6 +213,7 @@ await app.register(oauthTokenRoute);
+ // System routes
+ await app.register(clearDirectoryRoute);
+ await app.register(healthRoute);
++await app.register(taskControlRoute);
+ await app.register(embyDiagnoseRoute);
+ await app.register(cd2CheckRoute);
+ await app.register(updateRoute);
+diff --git a/apps/backend/src/routes/system/task-control.ts b/apps/backend/src/routes/system/task-control.ts
+new file mode 100755
+index 0000000..431ed2b
+--- /dev/null
++++ b/apps/backend/src/routes/system/task-control.ts
+@@ -0,0 +1,32 @@
++import type { FastifyInstance } from "fastify";
++import { HttpError } from "../../lib/http-error.js";
++import { cancelAllRunningTasks, listRunningTaskIds } from "../../services/task/registry.js";
++import { getTaskPauseState, setTaskPaused } from "../../services/task/pause.js";
++
++/**
++ * 任务总开关。
++ *
++ * 停止 = 不再发起新的 .strm 生成、不跑网盘会话（115 / 夸克 / OpenList）相关的后台循环，
++ * 并把正在跑的任务取消掉；Emby 302 代理是另一个进程，继续工作，播放器不受影响。
++ */
++export default async function (fastify: FastifyInstance) {
++  fastify.get("/api/system/task-control", { preHandler: [fastify.authenticate] }, async () => ({
++    ...getTaskPauseState(),
++    running: listRunningTaskIds(),
++  }));
++
++  fastify.post("/api/system/task-control", { preHandler: [fastify.authenticate] }, async (request) => {
++    const body = (request.body ?? {}) as { paused?: unknown; reason?: unknown };
++    if (typeof body.paused !== "boolean") throw new HttpError(400, "paused 必须是布尔值");
++    const reason = typeof body.reason === "string" && body.reason.trim() !== "" ? body.reason.trim() : null;
++    const state = setTaskPaused(body.paused, reason);
++    if (state.paused) {
++      const running = listRunningTaskIds();
++      cancelAllRunningTasks();
++      fastify.log.warn({ running }, "任务已暂停：新任务不再发起，运行中的已取消");
++    } else {
++      fastify.log.info("任务已恢复");
++    }
++    return { ...state, running: listRunningTaskIds() };
++  });
++}
+diff --git a/apps/backend/src/services/copy/service.ts b/apps/backend/src/services/copy/service.ts
+index 3850cdc..53a9778 100644
+--- a/apps/backend/src/services/copy/service.ts
++++ b/apps/backend/src/services/copy/service.ts
+@@ -27,6 +27,7 @@ import { isAbortError, messageOf, networkErrorText } from "../../lib/errors.js";
+ import { HttpError } from "../../lib/http-error.js";
+ import { moduleLogger } from "../../lib/logger.js";
+ import { createPollingLoop } from "../../lib/polling.js";
++import { isTaskPaused } from "../task/pause.js";
+ import { copyStateSucceeded, OpenlistError, type OpenlistTaskInfo } from "../openlist/client.js";
+ import { cd2CopyEngine, openlistCopyEngine, type CopyEngine, type CopyTargetEntry } from "./engines.js";
+ import { isCd2Missing } from "../cd2/client.js";
+@@ -1321,6 +1322,8 @@ const loop = createPollingLoop({
+   log,
+   intervalMs: POLL_MS,
+   tick: async () => {
++    // 任务暂停中（设置 → 任务控制）：复制/整理要读网盘，先不跑
++    if (isTaskPaused()) return;
+     lastTickAt = Date.now();
+     await tickCopies();
+   },
+diff --git a/apps/backend/src/services/follow/service.ts b/apps/backend/src/services/follow/service.ts
+index d4c52c1..2d27ea3 100644
+--- a/apps/backend/src/services/follow/service.ts
++++ b/apps/backend/src/services/follow/service.ts
+@@ -33,6 +33,7 @@ import {
+ import { HttpError } from "../../lib/http-error.js";
+ import { moduleLogger } from "../../lib/logger.js";
+ import { createPollingLoop } from "../../lib/polling.js";
++import { isTaskPaused } from "../task/pause.js";
+ import { driveErrorToHttp } from "../drive/errors.js";
+ import { assertSameKind, KIND_LABEL, parseShareRef, providerForTask } from "../drive/registry.js";
+ import type { DriveProvider, ShareEntry, ShareProvider, ShareRef, ShareSession, ShareUpdateSignal, DriveKind } from "../drive/types.js";
+@@ -685,6 +686,8 @@ export async function stopFollowWatcher(): Promise<void> {
+  * 单条失败不影响其余；正在被手动检查的跳过。
+  */
+ export async function tickFollows(): Promise<void> {
++  // 任务暂停中（设置 → 任务控制）：不去撞分享接口
++  if (isTaskPaused()) return;
+   const due = listDueShareFollows(deps.now());
+   for (let i = 0; i < due.length; i++) {
+     const f = due[i];
+diff --git a/apps/backend/src/services/life/monitor.ts b/apps/backend/src/services/life/monitor.ts
+index 98e5b75..5f5215b 100644
+--- a/apps/backend/src/services/life/monitor.ts
++++ b/apps/backend/src/services/life/monitor.ts
+@@ -20,6 +20,7 @@ import { KEY } from "../../db/keys.js";
+ import { isAbortError } from "../../lib/errors.js";
+ import { moduleLogger } from "../../lib/logger.js";
+ import { createPollingLoop, type PollingLoop } from "../../lib/polling.js";
++import { isTaskPaused } from "../task/pause.js";
+ import { issueFromDrive, notify } from "../notify.js";
+ import { readAppSettings } from "../../db/repositories/settings.js";
+ import { getAccount, listAccounts } from "../../db/repositories/accounts.js";
+@@ -369,6 +370,8 @@ class AccountMonitor {
+    * 失败抛出去由循环退避；被中止的不算
+    */
+   private async round(): Promise<void> {
++    // 任务暂停中（设置 → 任务控制）：网盘监控要打账号接口，先不跑
++    if (isTaskPaused()) return;
+     const provider = pickProvider(this.name);
+     if (!provider) {
+       this.lastError = "账号已删除或不再支持监控，监控已停止";
+diff --git a/apps/backend/src/services/offline/service.ts b/apps/backend/src/services/offline/service.ts
+index 8bb8145..7c47e25 100644
+--- a/apps/backend/src/services/offline/service.ts
++++ b/apps/backend/src/services/offline/service.ts
+@@ -23,6 +23,7 @@ import { HttpError, upstreamError } from "../../lib/http-error.js";
+ import { messageOf } from "../../lib/errors.js";
+ import { moduleLogger } from "../../lib/logger.js";
+ import { createPollingLoop } from "../../lib/polling.js";
++import { isTaskPaused } from "../task/pause.js";
+ import { Cloud115Error, fsDirGetId, type AccountInfo } from "../cloud-115/client.js";
+ import { joinPanPath, resolveDirPath } from "../cloud-115/path-resolver.js";
+ import {
+@@ -599,6 +600,8 @@ function finish(f: OfflineFollowup, status: "done" | "failed", detail: string):
+  * 导出为函数是为了测试能直接触发，不用等 30 秒。
+  */
+ export async function tickFollowups(): Promise<void> {
++  // 任务暂停中（设置 → 任务控制）：网盘会话一律不碰
++  if (isTaskPaused()) return;
+   const pending = listFollowups().filter((f) => f.status === "pending");
+   if (pending.length === 0) return;
+   for (const f of pending) liveFollowups.set(keyOf(f), f);
+diff --git a/apps/backend/src/services/task/pause.ts b/apps/backend/src/services/task/pause.ts
+new file mode 100755
+index 0000000..df0b49c
+--- /dev/null
++++ b/apps/backend/src/services/task/pause.ts
+@@ -0,0 +1,63 @@
++/**
++ * 全局任务暂停开关（设置页「任务控制」那一张卡）。
++ *
++ * 暂停后：不发起新的 .strm 生成（startTask 直接回 409）、不跑网盘会话类后台循环
++ * （云下载回执、追更、复制队列、网盘监控）；Emby 302 代理是独立进程，不受影响，继续给播放器跳转。
++ *
++ * 状态放文件不放数据库：库可能正被迁移或锁住，暂停开关得照样读写；
++ * 按 mtime 缓存，startTask 每条都读也不打盘。
++ */
++import fs from "node:fs";
++import path from "node:path";
++import { CONFIG_DIR } from "../../paths.js";
++
++export interface TaskPauseState {
++  paused: boolean;
++  since: string | null;
++  reason: string | null;
++}
++
++const FILE = path.join(CONFIG_DIR, "task-pause.json");
++const EMPTY: TaskPauseState = { paused: false, since: null, reason: null };
++
++let cache: { mtimeMs: number; value: TaskPauseState } = { mtimeMs: -1, value: EMPTY };
++
++/** 现在是不是暂停中（读不到文件、文件坏了都当没暂停：宁可跑也别卡住） */
++export function getTaskPauseState(): TaskPauseState {
++  try {
++    const st = fs.statSync(FILE);
++    if (st.mtimeMs !== cache.mtimeMs) {
++      const raw = JSON.parse(fs.readFileSync(FILE, "utf8")) as Partial<TaskPauseState>;
++      cache = {
++        mtimeMs: st.mtimeMs,
++        value: {
++          paused: raw.paused === true,
++          since: typeof raw.since === "string" ? raw.since : null,
++          reason: typeof raw.reason === "string" ? raw.reason : null,
++        },
++      };
++    }
++    return cache.value;
++  } catch {
++    cache = { mtimeMs: -1, value: EMPTY };
++    return cache.value;
++  }
++}
++
++export function isTaskPaused(): boolean {
++  return getTaskPauseState().paused;
++}
++
++export function setTaskPaused(paused: boolean, reason: string | null = null): TaskPauseState {
++  const value: TaskPauseState = {
++    paused,
++    since: paused ? new Date().toISOString() : null,
++    reason: paused ? reason : null,
++  };
++  fs.mkdirSync(CONFIG_DIR, { recursive: true });
++  const tmp = `${FILE}.tmp`;
++  fs.writeFileSync(tmp, `${JSON.stringify(value)}\n`);
++  fs.renameSync(tmp, FILE);
++  cache = { mtimeMs: fs.statSync(FILE).mtimeMs, value };
++  return value;
++}
+diff --git a/apps/backend/src/services/task/runner.ts b/apps/backend/src/services/task/runner.ts
+index cfd9e64..8fbf090 100644
+--- a/apps/backend/src/services/task/runner.ts
++++ b/apps/backend/src/services/task/runner.ts
+@@ -16,6 +16,7 @@ import { getTask } from "../../db/repositories/tasks.js";
+ import { readAppSettings } from "../../db/repositories/settings.js";
+ import { resolveInDataDir } from "../../paths.js";
+ import { moduleLogger } from "../../lib/logger.js";
++import { isTaskPaused } from "./pause.js";
+ import { mapLimit } from "../../lib/async.js";
+ import { isDirectoryEntry, removeEmptyParents } from "../../lib/fs.js";
+ import { KIND_LABEL, providerFor } from "../drive/registry.js";
+@@ -142,6 +143,8 @@ export interface StartTaskOptions {
+ }
+ 
+ export async function startTask(taskId: string, opts: StartTaskOptions = {}): Promise<StartTaskResult> {
++  // 设置页「任务控制」按了停止：新的生成一律不发起（运行中的在暂停那一刻已经取消掉）
++  if (isTaskPaused()) return fail(409, "任务已暂停：设置 → 任务控制里恢复后再同步");
+   const task = getTask(taskId);
+   if (!task) return fail(404, "Task not found");
+   // 这个任务上有整理在预览 / 执行 / 撤销：这一轮同步跳过。两边改的是同一棵树——同步会把整理改过名的 strm 当多余删掉、再按旧位置生成一份
+diff --git a/apps/frontend/src/app/settings/components/TaskControlSection.tsx b/apps/frontend/src/app/settings/components/TaskControlSection.tsx
+new file mode 100755
+index 0000000..1fb22d1
+--- /dev/null
++++ b/apps/frontend/src/app/settings/components/TaskControlSection.tsx
+@@ -0,0 +1,93 @@
++"use client";
++
++import { useCallback, useEffect, useState } from "react";
++import { CirclePause, CirclePlay, Loader2 } from "lucide-react";
++import { toast } from "sonner";
++import { Button } from "@/components/ui/button";
++import { StatusBadge, type StatusTone } from "@/components/status-badge";
++import axiosInstance, { apiErrorMessage } from "@/lib/axios";
++import { fmtWhen } from "@/lib/format";
++
++interface TaskControlState {
++  paused: boolean;
++  since: string | null;
++  reason: string | null;
++  running: string[];
++}
++
++/**
++ * 设置页的「任务控制」：一个按钮，停掉所有会打网盘、会生成 .strm 的活。
++ *
++ * 后端 Emby 302 代理是独立进程，这里停的是同步/回执/追更/复制/网盘监控这些会话活，
++ * 播放器跳转照旧 —— 所以文案要说清楚，别让人以为整站停了。
++ */
++export function TaskControlSection() {
++  const [state, setState] = useState<TaskControlState | null>(null);
++  const [busy, setBusy] = useState(false);
++
++  const load = useCallback(async () => {
++    try {
++      const { data } = await axiosInstance.get<TaskControlState>("/api/system/task-control");
++      setState(data);
++    } catch {
++      /* 读不到就先不显示状态，别打扰 */
++    }
++  }, []);
++
++  useEffect(() => {
++    void load();
++  }, [load]);
++
++  const toggle = async () => {
++    const next = !(state?.paused === true);
++    setBusy(true);
++    try {
++      const { data } = await axiosInstance.post<TaskControlState>("/api/system/task-control", { paused: next });
++      setState(data);
++      toast.success(
++        next
++          ? `已停止${data.running.length > 0 ? `，取消了 ${data.running.length} 个运行中的任务` : ""}`
++          : "已恢复：后台任务会接着跑",
++      );
++    } catch (err) {
++      toast.error(apiErrorMessage(err, next ? "停止失败" : "恢复失败"));
++    } finally {
++      setBusy(false);
++    }
++  };
++
++  const paused = state?.paused === true;
++  const tone: StatusTone = state === null ? "neutral" : paused ? "warning" : "success";
++  const label = state === null ? "读取中" : paused ? "已停止" : "工作中";
++
++  return (
++    <div className="space-y-3">
++      <div className="flex flex-wrap items-center gap-3">
++        <StatusBadge tone={tone} pulse={state !== null && !paused}>
++          {label}
++        </StatusBadge>
++        {paused && state?.since ? (
++          <span className="text-muted-foreground text-xs">自 {fmtWhen(Date.parse(state.since))} 起</span>
++        ) : null}
++        {paused && state && state.running.length > 0 ? (
++          <span className="text-warning text-xs">{state.running.length} 个任务正在收尾</span>
++        ) : null}
++        <Button
++          type="button"
++          variant={paused ? "default" : "destructive"}
++          size="sm"
++          className="ml-auto"
++          onClick={() => void toggle()}
++          disabled={busy || state === null}
++        >
++          {busy ? <Loader2 className="animate-spin" /> : paused ? <CirclePlay /> : <CirclePause />}
++          {paused ? "恢复任务" : "停止任务"}
++        </Button>
++      </div>
++      <p className="text-muted-foreground text-xs leading-relaxed">
++        停止后不再生成 .strm，也不再跑要读网盘的后台循环（云下载回执、追更、复制与整理队列、网盘监控），正在跑的任务会被取消。
++        <span className="text-foreground font-medium"> Emby 代理端口 8091 不受影响</span>，播放器照常跳转。
++      </p>
++    </div>
++  );
++}
+diff --git a/apps/frontend/src/app/settings/page.tsx b/apps/frontend/src/app/settings/page.tsx
+index 925ed81..3ad022b 100644
+--- a/apps/frontend/src/app/settings/page.tsx
++++ b/apps/frontend/src/app/settings/page.tsx
+@@ -26,6 +26,7 @@ import { CopySection } from "./components/CopySection";
+ import { tidyMounts } from "@/lib/mount-layer";
+ import { OrganizeSection } from "./components/OrganizeSection";
+ import { UpdateSection } from "./components/UpdateSection";
++import { TaskControlSection } from "./components/TaskControlSection";
+ import { TmdbCacheButton } from "./components/TmdbCacheButton";
+ import { AgentSection } from "./components/AgentSection";
+ import { PathMappingsEditor, RouteRulesEditor } from "./components/EmbyProxyRules";
+@@ -35,6 +36,7 @@ import { SectionNav, type Section } from "./components/SectionNav";
+ /** 右侧导航的顺序就是页面顺序；id 对应各 section 上的锚点 */
+ const SECTIONS: Section[] = [
+   { id: "update", title: "更新" },
++  { id: "task-control", title: "任务控制" },
+   { id: "basic", title: "基础设置" },
+   { id: "throttle", title: "网盘限流" },
+   { id: "emby", title: "Emby" },
+@@ -590,6 +592,12 @@ export default function SettingsPage() {
+               render={({ field }) => <UpdateSection value={field.value ?? {}} onChange={field.onChange} />}
+             />
+ 
++            {/* 这一节不进表单：按一下就生效的东西，混进保存按钮会让人以为要提交 */}
++            <section id="task-control" className="scroll-mt-20 space-y-4 rounded-xl border bg-card p-6">
++              <h2 className="text-base font-medium">任务控制</h2>
++              <TaskControlSection />
++            </section>
++
+             {/* 一列排：UA 是一整串，另外三个是长短不定的标签串，两两并排时一边一行、一边四行，左边空一大块 */}
+             <section id="basic" className="scroll-mt-20 space-y-4 rounded-xl border bg-card p-6">
+               <h2 className="text-base font-medium">基础设置</h2>

@@ -1,0 +1,8 @@
+#!/bin/bash
+# 升级后重启两个进程；config/openstrm.db 在 PKGVAR 里不动，启动时自动迁移表结构。
+LOG_FILE="${TRIM_PKGVAR}/info.log"
+echo "$(date '+%Y-%m-%d %H:%M:%S') [INFO] OpenStrm 升级完成，重启服务" >> "${LOG_FILE}" 2>/dev/null
+bash "$(dirname "$0")/main" stop >/dev/null 2>&1 || true
+sleep 1
+bash "$(dirname "$0")/main" start >/dev/null 2>&1 || true
+exit 0

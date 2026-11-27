@@ -1,0 +1,6 @@
+#!/bin/bash
+# 卸载回调：先停进程；配置与 .strm 数据默认保留（用户自己删）。
+LOG_FILE="${TRIM_PKGVAR}/info.log"
+echo "$(date '+%Y-%m-%d %H:%M:%S') [INFO] 卸载 OpenStrm，停止进程（配置与数据保留）" >> "${LOG_FILE}" 2>/dev/null
+bash "$(dirname "$0")/main" stop >/dev/null 2>&1 || true
+exit 0

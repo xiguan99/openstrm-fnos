@@ -1,0 +1,38 @@
+#!/bin/bash
+# 安装后回调：准备配置目录与默认 app.env，建好 strm 输出目录。
+# 任何一步失败都不能带崩安装（fnOS 会报 10238 且无明细）。
+LOG_FILE="${TRIM_PKGVAR}/info.log"
+log_msg() { echo "$(date '+%Y-%m-%d %H:%M:%S') [INFO] $1" >> "${LOG_FILE}" 2>/dev/null; }
+
+log_msg "OpenStrm 安装初始化：$TRIM_APPDEST -> $TRIM_PKGVAR"
+
+mkdir -p "${TRIM_PKGVAR}/config" "${TRIM_PKGVAR}/run" 2>/dev/null || true
+chmod 0750 "${TRIM_PKGVAR}/config" 2>/dev/null || true
+
+# 默认配置：只写一次，升级/重装不覆盖用户改动
+ENV_FILE="${TRIM_PKGVAR}/config/app.env"
+if [ ! -f "${ENV_FILE}" ]; then
+    cat > "${ENV_FILE}" <<'ENV'
+# OpenStrm 运行参数（改完在应用中心重启一次生效）
+# .strm 输出目录：Emby / 影视 把同一目录挂进媒体库
+DATA_DIR=/vol1/1000/openstrm
+# 管理界面 + API 端口
+API_PORT=3000
+# Emby 302 代理端口（Emby 客户端连这个）
+PROXY_PORT=8091
+# 定时任务按这个时区解释 cron
+TZ=Asia/Shanghai
+ENV
+    chmod 0600 "${ENV_FILE}" 2>/dev/null || true
+    log_msg "已写入默认 ${ENV_FILE}"
+fi
+
+DATA_DIR=$(sed -n 's/^DATA_DIR=//p' "${ENV_FILE}" 2>/dev/null | head -n1)
+[ -n "${DATA_DIR}" ] || DATA_DIR=/vol1/1000/openstrm
+mkdir -p "${DATA_DIR}" 2>/dev/null || log_msg "WARN 无法创建 DATA_DIR=${DATA_DIR}（可在 app.env 改成可写目录）"
+
+[ -f "${TRIM_APPDEST}/bin/node" ] && chmod 0755 "${TRIM_APPDEST}/bin/node" 2>/dev/null || true
+chmod 0644 "${TRIM_APPDEST}/openstrm/VERSION" 2>/dev/null || true
+
+log_msg "OpenStrm 安装初始化完成（DATA_DIR=${DATA_DIR}）"
+exit 0
