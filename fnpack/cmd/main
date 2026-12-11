@@ -81,7 +81,7 @@ spawn() { # $1=入口脚本 $2=日志 $3=pidfile
     BACKEND_HOST="${API_HOST}" \
     BACKEND_PORT="${API_PORT}" \
     PROXY_PORT="${PROXY_PORT}" \
-    APP_VERSION="${APP_VERSION:-2.28.0}" \
+    APP_VERSION="${APP_VERSION:-2.29.0}" \
     NODE_ENV=production \
     TZ="${APP_TZ}" \
     HOME="${STATE_DIR}" \

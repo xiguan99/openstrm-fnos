@@ -6,7 +6,7 @@ OpenStrm 是 115 / 夸克 / OpenList 等网盘的 Strm 生成与管理平台，�
 
 - 上游项目：<https://github.com/indown/OpenStrm>
 - 本仓库：<https://github.com/xiguan99/openstrm-fnos>
-- 当前套件版本：**2.28.0.2**（对应上游 2.28.0）
+- 当前套件版本：**2.29.0.1**（对应上游 2.29.0）
 
 ## 特性
 
@@ -27,10 +27,10 @@ OpenStrm 是 115 / 夸克 / OpenList 等网盘的 Strm 生成与管理平台，�
 
 ## 安装
 
-1. 下载 `openstrm_v2.28.0.2_x86.fpk`（见 [Releases](https://github.com/xiguan99/openstrm-fnos/releases)），并核对同目录 `.sha256`：
+1. 下载 `openstrm_v2.29.0.1_x86.fpk`（见 [Releases](https://github.com/xiguan99/openstrm-fnos/releases)），并核对同目录 `.sha256`：
 
    ```bash
-   sha256sum -c openstrm_v2.28.0.2_x86.fpk.sha256
+   sha256sum -c openstrm_v2.29.0.1_x86.fpk.sha256
    ```
 
 2. fnOS 桌面 → **应用中心** → 右上角「手动安装」→ 选择该 `.fpk`，按提示安装。
@@ -93,6 +93,7 @@ bash build/package.sh    # 组装 fnpack/ 并产出 dist/openstrm_v<版本>_x86.
 
 | 套件版本 | 上游版本 | 说明 |
 | --- | --- | --- |
+| 2.29.0.1 | 2.29.0 | 同步上游 2.29.0；任务控制暂停补丁重放到 2.29.0 基线 |
 | 2.28.0.2 | 2.28.0 | 新增「任务控制」暂停开关：暂停 `.strm` 生成与网盘后台循环，Emby 代理不受影响 |
 | 2.28.0.1 | 2.28.0 | 首个 fnOS 套件版本，原生构建（随包 Node 24） |
 

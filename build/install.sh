@@ -5,7 +5,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="${ROOT}/src"
-UPSTREAM_TAR="https://github.com/indown/OpenStrm/archive/refs/heads/main.tar.gz"
+UPSTREAM_TAR="${UPSTREAM_TAR:-https://github.com/indown/OpenStrm/archive/refs/tags/v2.29.0.tar.gz}"
 
 if [ -n "${NODE_BIN_DIR:-}" ]; then export PATH="${NODE_BIN_DIR}:$PATH"; fi
 command -v node >/dev/null || { echo "✗ 需要 node >= 24" >&2; exit 1; }

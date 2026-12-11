@@ -1,5 +1,5 @@
 appname               = openstrm
-version               = 2.28.0.2
+version               = 2.29.0.1
 display_name          = OpenStrm
 icon                  = ICON.PNG
 desc                  = OpenStrm：115 / 夸克 / OpenList 网盘的 Strm 生成与管理平台，自带 Emby 302 直链代理。<br/>桌面图标直达 http://主机IP:3000/ ，首次登录账号密码都是 admin，登录后强制改密码。<br/>Emby 客户端连 http://主机IP:8091/ 播放，走 302 直链不占 NAS 带宽。<br/>生成的 .strm 默认放在 /vol1/1000/openstrm （存储空间1 的 rain的文件/openstrm 下），Emby / 影视把同一目录挂进媒体库即可；要换目录改 /vol1/@appdata/openstrm/config/app.env 里的 DATA_DIR 后重启应用。<br/>账号、设置、任务与登录凭据都在 /vol1/@appdata/openstrm/config/openstrm.db，卸载时可选保留。

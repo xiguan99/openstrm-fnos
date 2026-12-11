@@ -78,18 +78,18 @@ index 3850cdc..53a9778 100644
      await tickCopies();
    },
 diff --git a/apps/backend/src/services/follow/service.ts b/apps/backend/src/services/follow/service.ts
-index d4c52c1..2d27ea3 100644
+index 7a67286..0998700 100644
 --- a/apps/backend/src/services/follow/service.ts
 +++ b/apps/backend/src/services/follow/service.ts
-@@ -33,6 +33,7 @@ import {
+@@ -52,6 +52,7 @@ import {
  import { HttpError } from "../../lib/http-error.js";
  import { moduleLogger } from "../../lib/logger.js";
  import { createPollingLoop } from "../../lib/polling.js";
 +import { isTaskPaused } from "../task/pause.js";
- import { driveErrorToHttp } from "../drive/errors.js";
- import { assertSameKind, KIND_LABEL, parseShareRef, providerForTask } from "../drive/registry.js";
- import type { DriveProvider, ShareEntry, ShareProvider, ShareRef, ShareSession, ShareUpdateSignal, DriveKind } from "../drive/types.js";
-@@ -685,6 +686,8 @@ export async function stopFollowWatcher(): Promise<void> {
+ import { driveErrorToHttp, SHARE_PASSWORD_PROBLEM } from "../drive/errors.js";
+ import { assertSameKind, KIND_LABEL, parseShareRef, providerForTask, withPassword } from "../drive/registry.js";
+ import { ShareGoneError, type DriveProvider, type ShareEntry, type ShareListPage, type ShareProvider, type ShareRef, type ShareSession, type ShareUpdateSignal, type DriveKind } from "../drive/types.js";
+@@ -1322,6 +1323,8 @@ export async function stopFollowWatcher(): Promise<void> {
   * 单条失败不影响其余；正在被手动检查的跳过。
   */
  export async function tickFollows(): Promise<void> {
