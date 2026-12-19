@@ -1,8 +1,8 @@
 diff --git a/apps/backend/src/index.ts b/apps/backend/src/index.ts
-index afd45dc..0885889 100644
+index 28003b4..60722b7 100644
 --- a/apps/backend/src/index.ts
 +++ b/apps/backend/src/index.ts
-@@ -114,6 +114,7 @@ import healthRoute from "./routes/system/health.js";
+@@ -121,6 +121,7 @@ import embyCheckRoute from "./routes/emby/check.js";
  import embyDiagnoseRoute from "./routes/emby/diagnose.js";
  import updateRoute from "./routes/update/index.js";
  import backupRoute from "./routes/system/backup.js";
@@ -10,14 +10,14 @@ index afd45dc..0885889 100644
  
  const app = Fastify({
    loggerInstance: logger,
-@@ -212,6 +213,7 @@ await app.register(oauthTokenRoute);
+@@ -222,6 +223,7 @@ await app.register(oauthTokenRoute);
  // System routes
  await app.register(clearDirectoryRoute);
  await app.register(healthRoute);
 +await app.register(taskControlRoute);
+ await app.register(embyCheckRoute);
  await app.register(embyDiagnoseRoute);
  await app.register(cd2CheckRoute);
- await app.register(updateRoute);
 diff --git a/apps/backend/src/routes/system/task-control.ts b/apps/backend/src/routes/system/task-control.ts
 new file mode 100755
 index 0000000..431ed2b
@@ -57,7 +57,7 @@ index 0000000..431ed2b
 +  });
 +}
 diff --git a/apps/backend/src/services/copy/service.ts b/apps/backend/src/services/copy/service.ts
-index 3850cdc..53a9778 100644
+index 913d2e2..6ff1489 100644
 --- a/apps/backend/src/services/copy/service.ts
 +++ b/apps/backend/src/services/copy/service.ts
 @@ -27,6 +27,7 @@ import { isAbortError, messageOf, networkErrorText } from "../../lib/errors.js";
@@ -68,7 +68,7 @@ index 3850cdc..53a9778 100644
  import { copyStateSucceeded, OpenlistError, type OpenlistTaskInfo } from "../openlist/client.js";
  import { cd2CopyEngine, openlistCopyEngine, type CopyEngine, type CopyTargetEntry } from "./engines.js";
  import { isCd2Missing } from "../cd2/client.js";
-@@ -1321,6 +1322,8 @@ const loop = createPollingLoop({
+@@ -1336,6 +1337,8 @@ const loop = createPollingLoop({
    log,
    intervalMs: POLL_MS,
    tick: async () => {
@@ -78,7 +78,7 @@ index 3850cdc..53a9778 100644
      await tickCopies();
    },
 diff --git a/apps/backend/src/services/follow/service.ts b/apps/backend/src/services/follow/service.ts
-index 7a67286..0998700 100644
+index 512c049..c0915b5 100644
 --- a/apps/backend/src/services/follow/service.ts
 +++ b/apps/backend/src/services/follow/service.ts
 @@ -52,6 +52,7 @@ import {
@@ -86,20 +86,20 @@ index 7a67286..0998700 100644
  import { moduleLogger } from "../../lib/logger.js";
  import { createPollingLoop } from "../../lib/polling.js";
 +import { isTaskPaused } from "../task/pause.js";
- import { driveErrorToHttp, SHARE_PASSWORD_PROBLEM } from "../drive/errors.js";
+ import { accountIssueOf, driveErrorToHttp, SHARE_PASSWORD_PROBLEM } from "../drive/errors.js";
+ import { noteAccountOk, recordAccountIssue } from "../drive/account-health.js";
  import { assertSameKind, KIND_LABEL, parseShareRef, providerForTask, withPassword } from "../drive/registry.js";
- import { ShareGoneError, type DriveProvider, type ShareEntry, type ShareListPage, type ShareProvider, type ShareRef, type ShareSession, type ShareUpdateSignal, type DriveKind } from "../drive/types.js";
-@@ -1322,6 +1323,8 @@ export async function stopFollowWatcher(): Promise<void> {
-  * 单条失败不影响其余；正在被手动检查的跳过。
+@@ -1344,6 +1345,8 @@ export async function stopFollowWatcher(): Promise<void> {
+  * 单条失败不影响其余；正在被手动检查的跳过。停服务时（signal）手上这条放手，后面的不再检查
   */
- export async function tickFollows(): Promise<void> {
+ export async function tickFollows(signal?: AbortSignal): Promise<void> {
 +  // 任务暂停中（设置 → 任务控制）：不去撞分享接口
 +  if (isTaskPaused()) return;
-   const due = listDueShareFollows(deps.now());
+   const due = listDueShareFollows(deps.now()).map((f) => f.id);
    for (let i = 0; i < due.length; i++) {
-     const f = due[i];
+     if (signal?.aborted) return;
 diff --git a/apps/backend/src/services/life/monitor.ts b/apps/backend/src/services/life/monitor.ts
-index 98e5b75..5f5215b 100644
+index 7f0b6c5..89e2afd 100644
 --- a/apps/backend/src/services/life/monitor.ts
 +++ b/apps/backend/src/services/life/monitor.ts
 @@ -20,6 +20,7 @@ import { KEY } from "../../db/keys.js";
@@ -110,7 +110,7 @@ index 98e5b75..5f5215b 100644
  import { issueFromDrive, notify } from "../notify.js";
  import { readAppSettings } from "../../db/repositories/settings.js";
  import { getAccount, listAccounts } from "../../db/repositories/accounts.js";
-@@ -369,6 +370,8 @@ class AccountMonitor {
+@@ -441,6 +442,8 @@ class AccountMonitor {
     * 失败抛出去由循环退避；被中止的不算
     */
    private async round(): Promise<void> {
@@ -210,18 +210,18 @@ index 0000000..df0b49c
 +  return value;
 +}
 diff --git a/apps/backend/src/services/task/runner.ts b/apps/backend/src/services/task/runner.ts
-index cfd9e64..8fbf090 100644
+index 085de9d..9468780 100644
 --- a/apps/backend/src/services/task/runner.ts
 +++ b/apps/backend/src/services/task/runner.ts
-@@ -16,6 +16,7 @@ import { getTask } from "../../db/repositories/tasks.js";
+@@ -16,6 +16,7 @@ import { getTask, listTasks } from "../../db/repositories/tasks.js";
  import { readAppSettings } from "../../db/repositories/settings.js";
  import { resolveInDataDir } from "../../paths.js";
  import { moduleLogger } from "../../lib/logger.js";
 +import { isTaskPaused } from "./pause.js";
  import { mapLimit } from "../../lib/async.js";
- import { isDirectoryEntry, removeEmptyParents } from "../../lib/fs.js";
- import { KIND_LABEL, providerFor } from "../drive/registry.js";
-@@ -142,6 +143,8 @@ export interface StartTaskOptions {
+ import { extraFilesModeOf } from "../../lib/extra-files-mode.js";
+ import { isDirectoryEntry, listDirents, readTextCapped, removeEmptyParents } from "../../lib/fs.js";
+@@ -224,6 +225,8 @@ export interface StartTaskOptions {
  }
  
  export async function startTask(taskId: string, opts: StartTaskOptions = {}): Promise<StartTaskResult> {
@@ -330,18 +330,18 @@ index 0000000..1fb22d1
 +  );
 +}
 diff --git a/apps/frontend/src/app/settings/page.tsx b/apps/frontend/src/app/settings/page.tsx
-index 925ed81..3ad022b 100644
+index fbf4f6a..bdca1e4 100644
 --- a/apps/frontend/src/app/settings/page.tsx
 +++ b/apps/frontend/src/app/settings/page.tsx
-@@ -26,6 +26,7 @@ import { CopySection } from "./components/CopySection";
- import { tidyMounts } from "@/lib/mount-layer";
+@@ -29,6 +29,7 @@ import { gbLimitOk } from "@/lib/subscribe";
+ import { embyKeyDropped } from "@/lib/emby";
  import { OrganizeSection } from "./components/OrganizeSection";
  import { UpdateSection } from "./components/UpdateSection";
 +import { TaskControlSection } from "./components/TaskControlSection";
  import { TmdbCacheButton } from "./components/TmdbCacheButton";
- import { AgentSection } from "./components/AgentSection";
- import { PathMappingsEditor, RouteRulesEditor } from "./components/EmbyProxyRules";
-@@ -35,6 +36,7 @@ import { SectionNav, type Section } from "./components/SectionNav";
+ import { TmdbCheck } from "./components/TmdbCheck";
+ import { EmbyConnection } from "./components/EmbyConnection";
+@@ -57,6 +58,7 @@ volumes:
  /** 右侧导航的顺序就是页面顺序；id 对应各 section 上的锚点 */
  const SECTIONS: Section[] = [
    { id: "update", title: "更新" },
@@ -349,7 +349,7 @@ index 925ed81..3ad022b 100644
    { id: "basic", title: "基础设置" },
    { id: "throttle", title: "网盘限流" },
    { id: "emby", title: "Emby" },
-@@ -590,6 +592,12 @@ export default function SettingsPage() {
+@@ -639,6 +641,12 @@ export default function SettingsPage() {
                render={({ field }) => <UpdateSection value={field.value ?? {}} onChange={field.onChange} />}
              />
  

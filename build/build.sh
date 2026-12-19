@@ -25,6 +25,8 @@ APP_VERSION="${VER}" pnpm --filter @openstrm/frontend build || { echo "FRONTEND_
 echo "== 3/3 后端生产依赖 deploy =="
 rm -rf "${ROOT}/build/deploy-backend"
 pnpm deploy --filter @openstrm/backend --prod "${ROOT}/build/deploy-backend" || { echo "DEPLOY_FAIL"; exit 1; }
+# 去掉 pnpm deploy 生成的自身包链接（指向工作区源码，打包时是断链）
+rm -f "${ROOT}/build/deploy-backend/node_modules/@openstrm/backend"
 
 echo "== 产物尺寸 =="
 du -sh "${ROOT}/build/deploy-backend" "${SRC}/apps/frontend/out" 2>/dev/null
